@@ -7,6 +7,8 @@ export type MotionSettings = {
   direction: 1 | -1;
   depth: number;
   layerCount: number;
+  starDensity: number;
+  depthScatter: number;
   starSpeed: number;
   speed: number;
   smoothMotion: boolean;
@@ -22,6 +24,8 @@ export const DEFAULT_MOTION: MotionSettings = {
   direction: 1,
   depth: 1,
   layerCount: 12,
+  starDensity: 1,
+  depthScatter: 0,
   starSpeed: 1,
   speed: 1,
   smoothMotion: false,

@@ -88,7 +88,7 @@ export class StarfieldRenderer {
   private readonly replenishmentStars: ReturnType<typeof createReplenishmentStars>;
   private readonly images: SceneImages;
   private starLayerIndices?: Uint8Array;
-  private assignedLayerCount = 0;
+  private assignedLayers = '';
   private width = 1;
   private height = 1;
   private disposed = false;
@@ -230,12 +230,15 @@ export class StarfieldRenderer {
     const opacity = this.starOpacityAttribute;
     if (mesh && opacity) {
       const stars = this.images.stars.stars;
-      if (this.assignedLayerCount !== motion.layerCount) {
+      const layersKey = `${motion.layerCount}:${motion.starDensity}:${motion.depthScatter}`;
+      if (this.assignedLayers !== layersKey) {
         this.starLayerIndices = assignStarLayers(
           stars,
           motion.layerCount,
+          motion.starDensity,
+          motion.depthScatter,
         ).indices;
-        this.assignedLayerCount = motion.layerCount;
+        this.assignedLayers = layersKey;
       }
       const position = new THREE.Vector3();
       const scale = new THREE.Vector3();

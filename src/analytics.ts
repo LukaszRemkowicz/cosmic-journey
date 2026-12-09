@@ -58,3 +58,8 @@ export function removeAnalyticsCookies() {
     document.cookie = `${name}=; Max-Age=0; path=/`;
   }
 }
+
+// No-op until consent loads gtag; never pass file names or other personal data.
+export function track(event: string, params?: Record<string, string | number>) {
+  window.gtag?.("event", event, params);
+}
