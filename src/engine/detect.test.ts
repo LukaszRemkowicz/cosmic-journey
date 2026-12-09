@@ -36,6 +36,29 @@ describe('star cutout detection', () => {
     expect(detectStars(raster(8, 8), 8, 8)).toEqual([]);
   });
 
+  it('splits stars whose halos touch, but keeps a saturated core whole', () => {
+    const width = 40;
+    const height = 20;
+    const pixels = raster(width, height);
+    const glow = (x: number, y: number) => Math.max(
+      ...[[12, 10, 250], [26, 10, 180]].map(([cx, cy, peak]) =>
+        Math.min(255, peak * Math.exp(-((x - cx) ** 2 + (y - cy) ** 2) / 18))),
+    );
+    for (let y = 0; y < height; y++) {
+      for (let x = 0; x < width; x++) {
+        const value = Math.round(glow(x, y));
+        paint(pixels, width, x, y, [value, value, value]);
+      }
+    }
+    const stars = detectStars(pixels, width, height);
+    expect(stars).toHaveLength(2);
+    expect(stars.map((star) => Math.floor(star.x * width)).sort((a, b) => a - b)).toEqual([12, 26]);
+
+    const flat = raster(width, height);
+    for (let y = 6; y < 14; y++) for (let x = 6; x < 14; x++) paint(flat, width, x, y, [255, 255, 255]);
+    expect(detectStars(flat, width, height)).toHaveLength(1);
+  });
+
   it('keeps separate cores whose padded image cutouts overlap', () => {
     const pixels = raster(12, 8);
     paint(pixels, 12, 3, 4, [220, 40, 0]);
