@@ -20,6 +20,7 @@ import { StarfieldRenderer } from "./engine/renderer";
 import { exportMp4, getOutputDimensions } from "./engine/export";
 import { copy, errorText, type Messages } from "./i18n";
 import { Icon } from "./Icon";
+import { track } from "./analytics";
 import { isPlaybackShortcut, wheelZoom } from "./player-controls";
 
 type Kind = "starless" | "stars";
@@ -291,9 +292,9 @@ export default function Studio({
   const layerDistribution = useMemo(
     () =>
       scene
-        ? assignStarLayers(scene.stars.stars, motion.layerCount).counts
+        ? assignStarLayers(scene.stars.stars, motion.layerCount, motion.starDensity, motion.depthScatter).counts
         : [],
-    [scene?.stars.stars, motion.layerCount],
+    [scene?.stars.stars, motion.layerCount, motion.starDensity, motion.depthScatter],
   );
   const maxLayerPopulation = layerDistribution.reduce(
     (max, count) => Math.max(max, count),
@@ -490,7 +491,11 @@ export default function Studio({
       setLoading((prev) => ({ ...prev, [kind]: false }));
       if (error) {
         setUploadErrors((prev) => ({ ...prev, [kind]: error }));
-      } else if (image) setLayers((prev) => ({ ...prev, [kind]: image }));
+        track("image_upload_failed", { layer: kind, error });
+      } else if (image) {
+        setLayers((prev) => ({ ...prev, [kind]: image }));
+        track("image_upload", { layer: kind, bit_depth: image.bitDepth });
+      }
       worker.terminate();
       workers.current[kind] = null;
     };
@@ -560,6 +565,8 @@ export default function Studio({
     onExportingChange(true);
     const controller = new AbortController();
     exportController.current = controller;
+    const settings = { duration: output.duration, fps: output.fps, height: output.height };
+    track("export_start", settings);
     try {
       const blob = await exportMp4(
         scene,
@@ -568,11 +575,18 @@ export default function Studio({
         setExportProgress,
         controller.signal,
       );
-      if (!controller.signal.aborted) setDownloadUrl(URL.createObjectURL(blob));
+      if (!controller.signal.aborted) {
+        setDownloadUrl(URL.createObjectURL(blob));
+        track("export_complete", settings);
+      }
     } catch (e) {
       if (e instanceof DOMException && e.name === "AbortError")
         setCancelled(true);
-      else setExportError(e instanceof Error ? e.message : "EXPORT_FAILED");
+      else {
+        const message = e instanceof Error ? e.message : "EXPORT_FAILED";
+        setExportError(message);
+        track("export_failed", { error: message.slice(0, 100) });
+      }
     } finally {
       setExporting(false);
       onExportingChange(false);
@@ -921,6 +935,15 @@ export default function Studio({
                   aria-labelledby={`${idPrefix}-motion-tab`}
                 >
                   <Slider
+                    label={m.duration}
+                    value={output.duration}
+                    min={5}
+                    max={15}
+                    display={`${output.duration} s`}
+                    help={m.durationHelp}
+                    onChange={(n) => setOut("duration", n)}
+                  />
+                  <Slider
                     label={m.zoom}
                     value={motion.zoom}
                     min={0}
@@ -958,6 +981,26 @@ export default function Studio({
                       </select>
                       <small>{m.layerCountHelp}</small>
                     </label>
+                    <Slider
+                      label={m.starDensity}
+                      value={motion.starDensity}
+                      min={0.1}
+                      max={1}
+                      step={0.05}
+                      display={percent(motion.starDensity)}
+                      help={m.starDensityHelp}
+                      onChange={(n) => setParam("starDensity", n)}
+                    />
+                    <Slider
+                      label={m.depthScatter}
+                      value={motion.depthScatter}
+                      min={0}
+                      max={1}
+                      step={0.05}
+                      display={percent(motion.depthScatter)}
+                      help={m.depthScatterHelp}
+                      onChange={(n) => setParam("depthScatter", n)}
+                    />
                     <Slider
                       label={m.depth}
                       value={motion.depth}
@@ -1115,15 +1158,6 @@ export default function Studio({
                   role="tabpanel"
                   aria-labelledby={`${idPrefix}-output-tab`}
                 >
-                  <Slider
-                    label={m.duration}
-                    value={output.duration}
-                    min={1}
-                    max={60}
-                    display={`${output.duration} s`}
-                    help={m.durationHelp}
-                    onChange={(n) => setOut("duration", n)}
-                  />
                   <label className="select-control">
                     <span>{m.fps}</span>
                     <select
@@ -1143,11 +1177,28 @@ export default function Studio({
                       value={output.height}
                       onChange={(e) => setOut("height", Number(e.target.value))}
                     >
-                      {[720, 1080, 1440, 2160].map((height) => (
+                      {[
+                        ...new Set([
+                          720,
+                          1080,
+                          1440,
+                          2048,
+                          2160,
+                          ...(scene
+                            ? [Math.min(scene.starless.originalWidth, scene.starless.originalHeight)]
+                            : []),
+                        ]),
+                      ]
+                        .sort((a, b) => a - b)
+                        .map((height) => (
                         <option key={height} value={height}>
-                          {height}p
+                          {height === 2160 ? "4K" : `${height}p`}
+                          {scene &&
+                          Math.min(scene.starless.originalWidth, scene.starless.originalHeight) === height
+                            ? ` (${m.original})`
+                            : ""}
                           {scene
-                            ? ` · ${getOutputDimensions(scene.starless.originalWidth, scene.starless.originalHeight, height).width} × ${height}`
+                            ? ` · ${Object.values(getOutputDimensions(scene.starless.originalWidth, scene.starless.originalHeight, height)).join(" × ")}`
                             : ""}
                         </option>
                       ))}

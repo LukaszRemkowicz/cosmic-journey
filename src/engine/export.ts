@@ -19,15 +19,16 @@ function roundEven(value: number): number {
 export function getOutputDimensions(
   sourceWidth: number,
   sourceHeight: number,
-  height: number,
+  shortEdge: number,
 ): { width: number; height: number } {
   if (!Number.isSafeInteger(sourceWidth) || !Number.isSafeInteger(sourceHeight) ||
-      !Number.isSafeInteger(height) || sourceWidth <= 0 || sourceHeight <= 0 || height <= 0) {
+      !Number.isSafeInteger(shortEdge) || sourceWidth <= 0 || sourceHeight <= 0 || shortEdge <= 0) {
     throw new RangeError('INVALID_OUTPUT_DIMENSIONS');
   }
-  const outputHeight = roundEven(height);
-  const outputWidth = roundEven(sourceWidth / sourceHeight * outputHeight);
-  return { width: outputWidth, height: outputHeight };
+  // Presets name the short edge, so portrait 4K is 2160 × 3840 like landscape 3840 × 2160.
+  const short = roundEven(shortEdge);
+  const long = roundEven(Math.max(sourceWidth, sourceHeight) / Math.min(sourceWidth, sourceHeight) * short);
+  return sourceWidth >= sourceHeight ? { width: long, height: short } : { width: short, height: long };
 }
 
 export function getFrameCount(output: OutputSettings): number {

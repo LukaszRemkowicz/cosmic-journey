@@ -9,18 +9,40 @@ function validateLayerCount(layerCount: number): void {
   }
 }
 
+function starNoise(index: number): number {
+  let hash = Math.imul(index ^ 0x9e3779b9, 0x85ebca6b);
+  hash ^= hash >>> 13;
+  hash = Math.imul(hash, 0xc2b2ae35);
+  hash ^= hash >>> 16;
+  return (hash >>> 0) / 0xffffffff;
+}
+
 export function assignStarLayers(
   stars: readonly Star[],
   layerCount: number,
+  density = 1,
+  scatter = 0,
 ): { indices: Uint8Array; counts: number[] } {
   validateLayerCount(layerCount);
+  if (!Number.isFinite(density) || density <= 0 || density > 1) throw new RangeError('INVALID_STAR_DENSITY');
+  if (!Number.isFinite(scatter) || scatter < 0 || scatter > 1) throw new RangeError('INVALID_DEPTH_SCATTER');
   const indices = new Uint8Array(stars.length);
   const counts = Array<number>(layerCount).fill(0);
   const order = Array.from({ length: stars.length }, (_, index) => index);
   order.sort((a, b) => stars[a].depth - stars[b].depth || a - b);
 
+  // Stars below the density cut stay in layer 0, which moves with the background.
+  const fixed = Math.round(order.length * (1 - density));
+  const flying = order.length - fixed;
+  if (scatter > 0) {
+    // Mixing in per-star noise sends neighbours of similar brightness, like cluster members, to different layers.
+    const key = (index: number) => (1 - scatter) * stars[index].depth + scatter * starNoise(index);
+    const reordered = order.slice(fixed).sort((a, b) => key(a) - key(b) || a - b);
+    order.splice(fixed, flying, ...reordered);
+  }
   for (let rank = 0; rank < order.length; rank++) {
-    const distance = order.length === 1 ? 0.5 : rank / (order.length - 1);
+    const flyingRank = rank - fixed;
+    const distance = flyingRank < 0 ? 0 : flying === 1 ? 0.5 : flyingRank / (flying - 1);
     const layer = Math.min(layerCount - 1, Math.floor(distance * distance * layerCount));
     indices[order[rank]] = layer;
     counts[layer]++;

@@ -66,6 +66,30 @@ describe('discrete star layer assignment', () => {
     });
   });
 
+  it('keeps the faintest stars in the background layer below the density cut', () => {
+    const stars = Array.from({ length: 10 }, (_, i) => ({ x: 0.5, y: 0.5, width: 0.01, height: 0.01, depth: i / 9 }));
+    const { indices } = assignStarLayers(stars, 4, 0.3);
+    expect([...indices.slice(0, 7)]).toEqual([0, 0, 0, 0, 0, 0, 0]);
+    expect(indices[9]).toBe(3);
+    expect(assignStarLayers(stars, 4, 1)).toEqual(assignStarLayers(stars, 4));
+    for (const density of [0, 1.1, Number.NaN]) {
+      expect(() => assignStarLayers(stars, 4, density)).toThrow(RangeError);
+    }
+  });
+
+  it('scatters cluster members of equal depth across layers without changing the density cut', () => {
+    const stars = Array.from({ length: 100 }, (_, i) => ({
+      x: 0.5, y: 0.5, width: 0.01, height: 0.01, depth: i >= 80 && i < 90 ? 0.9 : i / 99,
+    }));
+    const layersOf = (scatter: number) =>
+      new Set([...assignStarLayers(stars, 12, 1, scatter).indices.slice(80, 90)]).size;
+    expect(layersOf(0)).toBeLessThanOrEqual(3);
+    expect(layersOf(1)).toBeGreaterThanOrEqual(6);
+    const cut = assignStarLayers(stars, 12, 0.3, 1).indices;
+    expect([...cut.slice(0, 70)].every((layer) => layer === 0)).toBe(true);
+    expect(() => assignStarLayers(stars, 12, 1, 1.5)).toThrow(RangeError);
+  });
+
   it('rejects layer counts outside integer bounds', () => {
     for (const layerCount of [1, 25, 2.5, Number.NaN]) {
       expect(() => assignStarLayers([], layerCount)).toThrow(RangeError);

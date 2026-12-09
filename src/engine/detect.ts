@@ -117,6 +117,98 @@ function fillCutoutOwnership(ownership: Uint8Array, width: number, height: numbe
   }
 }
 
+const MIN_DEBLEND_AREA = 5;
+const DEBLEND_LEVELS = 32;
+// A branch must hold this share of its blob's flux to count as its own star (SExtractor's DEBLEND_MINCONT).
+const DEBLEND_MIN_CONTRAST = 0.005;
+
+// Splits a connected blob of touching stars into one pixel group per star by
+// raising the threshold until the blob separates into significant branches.
+function createDeblender(values: Uint8Array, width: number, height: number) {
+  const member = new Int32Array(values.length);
+  const seen = new Int32Array(values.length);
+  const owner = new Int32Array(values.length);
+  let stamp = 0;
+
+  const neighbors = (index: number, visit: (neighbor: number) => void) => {
+    const x = index % width;
+    const y = (index - x) / width;
+    for (let ny = Math.max(0, y - 1); ny <= Math.min(height - 1, y + 1); ny++) {
+      for (let nx = Math.max(0, x - 1); nx <= Math.min(width - 1, x + 1); nx++) {
+        const neighbor = ny * width + nx;
+        if (neighbor !== index) visit(neighbor);
+      }
+    }
+  };
+
+  const branches = (pixels: number[], level: number): number[][] => {
+    const tag = ++stamp;
+    for (const pixel of pixels) member[pixel] = tag;
+    const found: number[][] = [];
+    for (const start of pixels) {
+      if (values[start] <= level || seen[start] === tag) continue;
+      seen[start] = tag;
+      const branch = [start];
+      for (let i = 0; i < branch.length; i++) {
+        neighbors(branch[i], (neighbor) => {
+          if (member[neighbor] === tag && seen[neighbor] !== tag && values[neighbor] > level) {
+            seen[neighbor] = tag;
+            branch.push(neighbor);
+          }
+        });
+      }
+      found.push(branch);
+    }
+    return found;
+  };
+
+  const split = (pixels: number[], floor: number, totalFlux: number): number[][] => {
+    let peak = floor;
+    for (const pixel of pixels) peak = Math.max(peak, values[pixel]);
+    const base = Math.max(1, floor);
+    let previous = floor;
+    for (let step = 1; step < DEBLEND_LEVELS; step++) {
+      const level = Math.floor(base * (peak / base) ** (step / DEBLEND_LEVELS));
+      if (level <= previous || level >= peak) continue;
+      previous = level;
+      const significant = branches(pixels, level).filter((branch) => {
+        let flux = 0;
+        for (const pixel of branch) flux += values[pixel];
+        return branch.length >= 2 && flux >= DEBLEND_MIN_CONTRAST * totalFlux;
+      });
+      if (significant.length < 2) continue;
+
+      const groups = significant.flatMap((branch) => split(branch, level, totalFlux));
+      // Pixels below the split level go to the nearest star, grown outward from every core at once.
+      const tag = ++stamp;
+      for (const pixel of pixels) member[pixel] = tag;
+      const queue: number[] = [];
+      groups.forEach((group, index) => {
+        for (const pixel of group) {
+          seen[pixel] = tag;
+          owner[pixel] = index;
+          queue.push(pixel);
+        }
+      });
+      for (let i = 0; i < queue.length; i++) {
+        const group = owner[queue[i]];
+        neighbors(queue[i], (neighbor) => {
+          if (member[neighbor] === tag && seen[neighbor] !== tag) {
+            seen[neighbor] = tag;
+            owner[neighbor] = group;
+            groups[group].push(neighbor);
+            queue.push(neighbor);
+          }
+        });
+      }
+      return groups;
+    }
+    return [pixels];
+  };
+
+  return { split };
+}
+
 export function extractStars(
   pixels: Uint8ClampedArray,
   width: number,
@@ -149,20 +241,17 @@ export function extractStars(
   const deviation = medianFromHistogram(deviations, pixelCount);
   const threshold = Math.min(254, Math.max(median + 6, median + deviation * 4, peak * 0.025));
   if (peak <= threshold) return { stars: [], ownership };
+  const deblender = createDeblender(luminance.slice(), width, height);
 
+  const values = luminance.slice();
   const components: Component[] = [];
   let stack = new Int32Array(Math.min(pixelCount, 1024));
   for (let start = 0; start < pixelCount; start++) {
     if (luminance[start] <= threshold) continue;
 
-    const id = components.length + 1;
     let top = 0;
-    let minX = width;
-    let minY = height;
-    let maxX = -1;
-    let maxY = -1;
-    let area = 0;
     let flux = 0;
+    const blob: number[] = [];
     const push = (index: number) => {
       if (top === stack.length) {
         const expanded = new Int32Array(Math.min(pixelCount, Math.max(2, stack.length * 2)));
@@ -170,10 +259,9 @@ export function extractStars(
         stack = expanded;
       }
       stack[top++] = index;
-      const value = luminance[index];
+      flux += luminance[index];
       luminance[index] = 0;
-      flux += value;
-      writeOwner(ownership, index, id);
+      blob.push(index);
     };
 
     push(start);
@@ -181,11 +269,6 @@ export function extractStars(
       const index = stack[--top];
       const x = index % width;
       const y = Math.floor(index / width);
-      minX = Math.min(minX, x);
-      minY = Math.min(minY, y);
-      maxX = Math.max(maxX, x);
-      maxY = Math.max(maxY, y);
-      area++;
       const firstY = Math.max(0, y - 1);
       const lastY = Math.min(height - 1, y + 1);
       const firstX = Math.max(0, x - 1);
@@ -198,19 +281,37 @@ export function extractStars(
       }
     }
 
-    if (area >= 2) {
+    const groups = blob.length >= MIN_DEBLEND_AREA
+      ? deblender.split(blob, threshold, flux)
+      : [blob];
+    for (const group of groups) {
+      if (group.length < 2) continue;
       if (components.length >= MAX_STAR_COMPONENTS) throw new RangeError('TOO_MANY_STARS');
+      const id = components.length + 1;
+      let minX = width;
+      let minY = height;
+      let maxX = -1;
+      let maxY = -1;
+      let groupFlux = 0;
+      for (const index of group) {
+        const x = index % width;
+        const y = Math.floor(index / width);
+        minX = Math.min(minX, x);
+        minY = Math.min(minY, y);
+        maxX = Math.max(maxX, x);
+        maxY = Math.max(maxY, y);
+        groupFlux += values[index];
+        writeOwner(ownership, index, id);
+      }
       components.push({
         id,
         minX: Math.max(0, minX - 2),
         minY: Math.max(0, minY - 2),
         maxX: Math.min(width - 1, maxX + 2),
         maxY: Math.min(height - 1, maxY + 2),
-        area,
-        flux,
+        area: group.length,
+        flux: groupFlux,
       });
-    } else {
-      writeOwner(ownership, start, 0);
     }
   }
 
