@@ -20,6 +20,7 @@ import { StarfieldRenderer } from "./engine/renderer";
 import { exportMp4, getOutputDimensions } from "./engine/export";
 import { copy, errorText, type Messages } from "./i18n";
 import { Icon } from "./Icon";
+import { track } from "./analytics";
 import { isPlaybackShortcut, wheelZoom } from "./player-controls";
 
 type Kind = "starless" | "stars";
@@ -490,7 +491,11 @@ export default function Studio({
       setLoading((prev) => ({ ...prev, [kind]: false }));
       if (error) {
         setUploadErrors((prev) => ({ ...prev, [kind]: error }));
-      } else if (image) setLayers((prev) => ({ ...prev, [kind]: image }));
+        track("image_upload_failed", { layer: kind, error });
+      } else if (image) {
+        setLayers((prev) => ({ ...prev, [kind]: image }));
+        track("image_upload", { layer: kind, bit_depth: image.bitDepth });
+      }
       worker.terminate();
       workers.current[kind] = null;
     };
@@ -560,6 +565,8 @@ export default function Studio({
     onExportingChange(true);
     const controller = new AbortController();
     exportController.current = controller;
+    const settings = { duration: output.duration, fps: output.fps, height: output.height };
+    track("export_start", settings);
     try {
       const blob = await exportMp4(
         scene,
@@ -568,11 +575,18 @@ export default function Studio({
         setExportProgress,
         controller.signal,
       );
-      if (!controller.signal.aborted) setDownloadUrl(URL.createObjectURL(blob));
+      if (!controller.signal.aborted) {
+        setDownloadUrl(URL.createObjectURL(blob));
+        track("export_complete", settings);
+      }
     } catch (e) {
       if (e instanceof DOMException && e.name === "AbortError")
         setCancelled(true);
-      else setExportError(e instanceof Error ? e.message : "EXPORT_FAILED");
+      else {
+        const message = e instanceof Error ? e.message : "EXPORT_FAILED";
+        setExportError(message);
+        track("export_failed", { error: message.slice(0, 100) });
+      }
     } finally {
       setExporting(false);
       onExportingChange(false);
