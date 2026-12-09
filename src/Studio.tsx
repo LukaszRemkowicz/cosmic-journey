@@ -292,9 +292,9 @@ export default function Studio({
   const layerDistribution = useMemo(
     () =>
       scene
-        ? assignStarLayers(scene.stars.stars, motion.layerCount).counts
+        ? assignStarLayers(scene.stars.stars, motion.layerCount, motion.starDensity, motion.depthScatter).counts
         : [],
-    [scene?.stars.stars, motion.layerCount],
+    [scene?.stars.stars, motion.layerCount, motion.starDensity, motion.depthScatter],
   );
   const maxLayerPopulation = layerDistribution.reduce(
     (max, count) => Math.max(max, count),
@@ -935,6 +935,15 @@ export default function Studio({
                   aria-labelledby={`${idPrefix}-motion-tab`}
                 >
                   <Slider
+                    label={m.duration}
+                    value={output.duration}
+                    min={5}
+                    max={15}
+                    display={`${output.duration} s`}
+                    help={m.durationHelp}
+                    onChange={(n) => setOut("duration", n)}
+                  />
+                  <Slider
                     label={m.zoom}
                     value={motion.zoom}
                     min={0}
@@ -972,6 +981,26 @@ export default function Studio({
                       </select>
                       <small>{m.layerCountHelp}</small>
                     </label>
+                    <Slider
+                      label={m.starDensity}
+                      value={motion.starDensity}
+                      min={0.1}
+                      max={1}
+                      step={0.05}
+                      display={percent(motion.starDensity)}
+                      help={m.starDensityHelp}
+                      onChange={(n) => setParam("starDensity", n)}
+                    />
+                    <Slider
+                      label={m.depthScatter}
+                      value={motion.depthScatter}
+                      min={0}
+                      max={1}
+                      step={0.05}
+                      display={percent(motion.depthScatter)}
+                      help={m.depthScatterHelp}
+                      onChange={(n) => setParam("depthScatter", n)}
+                    />
                     <Slider
                       label={m.depth}
                       value={motion.depth}
@@ -1129,15 +1158,6 @@ export default function Studio({
                   role="tabpanel"
                   aria-labelledby={`${idPrefix}-output-tab`}
                 >
-                  <Slider
-                    label={m.duration}
-                    value={output.duration}
-                    min={1}
-                    max={60}
-                    display={`${output.duration} s`}
-                    help={m.durationHelp}
-                    onChange={(n) => setOut("duration", n)}
-                  />
                   <label className="select-control">
                     <span>{m.fps}</span>
                     <select
@@ -1157,11 +1177,28 @@ export default function Studio({
                       value={output.height}
                       onChange={(e) => setOut("height", Number(e.target.value))}
                     >
-                      {[720, 1080, 1440, 2160].map((height) => (
+                      {[
+                        ...new Set([
+                          720,
+                          1080,
+                          1440,
+                          2048,
+                          2160,
+                          ...(scene
+                            ? [Math.min(scene.starless.originalWidth, scene.starless.originalHeight)]
+                            : []),
+                        ]),
+                      ]
+                        .sort((a, b) => a - b)
+                        .map((height) => (
                         <option key={height} value={height}>
-                          {height}p
+                          {height === 2160 ? "4K" : `${height}p`}
+                          {scene &&
+                          Math.min(scene.starless.originalWidth, scene.starless.originalHeight) === height
+                            ? ` (${m.original})`
+                            : ""}
                           {scene
-                            ? ` · ${getOutputDimensions(scene.starless.originalWidth, scene.starless.originalHeight, height).width} × ${height}`
+                            ? ` · ${Object.values(getOutputDimensions(scene.starless.originalWidth, scene.starless.originalHeight, height)).join(" × ")}`
                             : ""}
                         </option>
                       ))}
